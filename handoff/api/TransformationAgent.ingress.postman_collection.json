@@ -1,0 +1,3551 @@
+{
+  "info": {
+    "name": "Transformation Agent - ingress and Sculpt",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use synthetic data and a dedicated test environment. Set baseUrl to https://YOUR_HOST/transformation-agent/api/v2. Ingress supplies/overwrites x-channel-name and x-service-id; no backend gateway key is required in ingress mode. Run format folders in order. Generation and feedback write database records. Feedback examples are unapproved by default. XML/ISO support needs live Sculpt verification. ISO is textual field=value, not packed ISO8583. Model status is not inference. Sculpt bearer tokens belong on the backend, not in this collection."
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "item": [
+    {
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Ready\", () => pm.expect(pm.response.json().data.ready).to.eql(true));"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "name": "Readiness - database and schema",
+      "request": {
+        "url": "{{serviceUrl}}/ready",
+        "method": "GET",
+        "header": []
+      }
+    },
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health",
+        "header": [
+          {
+            "value": "application/json",
+            "key": "Content-Type"
+          },
+          {
+            "value": "{{channelName}}",
+            "key": "x-channel-name"
+          },
+          {
+            "value": "{{serviceId}}",
+            "key": "x-service-id"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const r = pm.response.json();",
+              "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Model availability (not inference)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/transformations/model",
+        "header": [
+          {
+            "value": "application/json",
+            "key": "Content-Type"
+          },
+          {
+            "value": "{{channelName}}",
+            "key": "x-channel-name"
+          },
+          {
+            "value": "{{serviceId}}",
+            "key": "x-service-id"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const r = pm.response.json();",
+              "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+              "pm.test(\"Checkpoint available\", () => pm.expect(r.data.available).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: JSON to JSON",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"amount\": 25\n    }\n  },\n  \"target\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"total\": 0\n    }\n  },\n  \"mappings\": {\n    \"total\": \"amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"JSON\", \"target_format\": \"JSON\", \"input_payload\": {\"amount\": 25}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(JSON.parse(r.data.output).total).to.eql(25));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"JSON\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"JSON\", \"target_format\": \"JSON\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: JSON to XML",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"amount\": 25\n    }\n  },\n  \"target\": {\n    \"format\": \"XML\",\n    \"payload\": \"<Payment><total>0</total></Payment>\"\n  },\n  \"mappings\": {\n    \"Payment.total\": \"amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"JSON\", \"target_format\": \"XML\", \"input_payload\": {\"amount\": 25}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"<total>25</total>\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"JSON\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"JSON\", \"target_format\": \"XML\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: JSON to ISO",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"amount\": 25\n    }\n  },\n  \"target\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=0\"\n  },\n  \"mappings\": {\n    \"4\": \"amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"JSON\", \"target_format\": \"ISO\", \"input_payload\": {\"amount\": 25}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"4=25\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"JSON\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"JSON\", \"target_format\": \"ISO\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: XML to JSON",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"XML\",\n    \"payload\": \"<payment><amount>25</amount></payment>\"\n  },\n  \"target\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"total\": 0\n    }\n  },\n  \"mappings\": {\n    \"total\": \"payment.amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"XML\", \"target_format\": \"JSON\", \"input_payload\": \"<payment><amount>25</amount></payment>\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(JSON.parse(r.data.output).total).to.eql(25));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"XML\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"XML\", \"target_format\": \"JSON\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: XML to XML",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"XML\",\n    \"payload\": \"<payment><amount>25</amount></payment>\"\n  },\n  \"target\": {\n    \"format\": \"XML\",\n    \"payload\": \"<Payment><total>0</total></Payment>\"\n  },\n  \"mappings\": {\n    \"Payment.total\": \"payment.amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"XML\", \"target_format\": \"XML\", \"input_payload\": \"<payment><amount>25</amount></payment>\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"<total>25</total>\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"XML\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"XML\", \"target_format\": \"XML\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: XML to ISO",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"XML\",\n    \"payload\": \"<payment><amount>25</amount></payment>\"\n  },\n  \"target\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=0\"\n  },\n  \"mappings\": {\n    \"4\": \"payment.amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"XML\", \"target_format\": \"ISO\", \"input_payload\": \"<payment><amount>25</amount></payment>\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"4=25\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"XML\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"XML\", \"target_format\": \"ISO\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: ISO to JSON",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=25\"\n  },\n  \"target\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"total\": 0\n    }\n  },\n  \"mappings\": {\n    \"total\": \"4\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"ISO\", \"target_format\": \"JSON\", \"input_payload\": \"4=25\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(JSON.parse(r.data.output).total).to.eql(25));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"ISO\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"ISO\", \"target_format\": \"JSON\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: ISO to XML",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=25\"\n  },\n  \"target\": {\n    \"format\": \"XML\",\n    \"payload\": \"<Payment><total>0</total></Payment>\"\n  },\n  \"mappings\": {\n    \"Payment.total\": \"4\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"ISO\", \"target_format\": \"XML\", \"input_payload\": \"4=25\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"<total>25</total>\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"ISO\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"ISO\", \"target_format\": \"XML\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "REQUEST: ISO to ISO",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"REQUEST\",\n  \"source\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=25\"\n  },\n  \"target\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=0\"\n  },\n  \"mappings\": {\n    \"4\": \"4\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"ISO\", \"target_format\": \"ISO\", \"input_payload\": \"4=25\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"4=25\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"ISO\", \"direction\": \"REQUEST\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"REQUEST\", \"source_format\": \"ISO\", \"target_format\": \"ISO\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: JSON to JSON",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"amount\": 25\n    }\n  },\n  \"target\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"total\": 0\n    }\n  },\n  \"mappings\": {\n    \"total\": \"amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"JSON\", \"target_format\": \"JSON\", \"input_payload\": {\"amount\": 25}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(JSON.parse(r.data.output).total).to.eql(25));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"JSON\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"JSON\", \"target_format\": \"JSON\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: JSON to XML",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"amount\": 25\n    }\n  },\n  \"target\": {\n    \"format\": \"XML\",\n    \"payload\": \"<Payment><total>0</total></Payment>\"\n  },\n  \"mappings\": {\n    \"Payment.total\": \"amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"JSON\", \"target_format\": \"XML\", \"input_payload\": {\"amount\": 25}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"<total>25</total>\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"JSON\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"JSON\", \"target_format\": \"XML\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: JSON to ISO",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"amount\": 25\n    }\n  },\n  \"target\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=0\"\n  },\n  \"mappings\": {\n    \"4\": \"amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"JSON\", \"target_format\": \"ISO\", \"input_payload\": {\"amount\": 25}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"4=25\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"JSON\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"JSON\", \"target_format\": \"ISO\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: XML to JSON",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"XML\",\n    \"payload\": \"<payment><amount>25</amount></payment>\"\n  },\n  \"target\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"total\": 0\n    }\n  },\n  \"mappings\": {\n    \"total\": \"payment.amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"XML\", \"target_format\": \"JSON\", \"input_payload\": \"<payment><amount>25</amount></payment>\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(JSON.parse(r.data.output).total).to.eql(25));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"XML\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"XML\", \"target_format\": \"JSON\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: XML to XML",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"XML\",\n    \"payload\": \"<payment><amount>25</amount></payment>\"\n  },\n  \"target\": {\n    \"format\": \"XML\",\n    \"payload\": \"<Payment><total>0</total></Payment>\"\n  },\n  \"mappings\": {\n    \"Payment.total\": \"payment.amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"XML\", \"target_format\": \"XML\", \"input_payload\": \"<payment><amount>25</amount></payment>\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"<total>25</total>\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"XML\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"XML\", \"target_format\": \"XML\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: XML to ISO",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"XML\",\n    \"payload\": \"<payment><amount>25</amount></payment>\"\n  },\n  \"target\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=0\"\n  },\n  \"mappings\": {\n    \"4\": \"payment.amount\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"XML\", \"target_format\": \"ISO\", \"input_payload\": \"<payment><amount>25</amount></payment>\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"4=25\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"XML\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"XML\", \"target_format\": \"ISO\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: ISO to JSON",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=25\"\n  },\n  \"target\": {\n    \"format\": \"JSON\",\n    \"payload\": {\n      \"total\": 0\n    }\n  },\n  \"mappings\": {\n    \"total\": \"4\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"ISO\", \"target_format\": \"JSON\", \"input_payload\": \"4=25\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(JSON.parse(r.data.output).total).to.eql(25));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"ISO\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"ISO\", \"target_format\": \"JSON\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: ISO to XML",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=25\"\n  },\n  \"target\": {\n    \"format\": \"XML\",\n    \"payload\": \"<Payment><total>0</total></Payment>\"\n  },\n  \"mappings\": {\n    \"Payment.total\": \"4\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"ISO\", \"target_format\": \"XML\", \"input_payload\": \"4=25\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"<total>25</total>\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"ISO\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"ISO\", \"target_format\": \"XML\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "RESPONSE: ISO to ISO",
+      "item": [
+        {
+          "name": "1 Generate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/generate",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"RESPONSE\",\n  \"source\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=25\"\n  },\n  \"target\": {\n    \"format\": \"ISO\",\n    \"payload\": \"4=0\"\n  },\n  \"mappings\": {\n    \"4\": \"4\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"templateJSON\", JSON.stringify(r.data.template));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 Render original input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"ISO\", \"target_format\": \"ISO\", \"input_payload\": \"4=25\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));",
+                  "pm.test(\"Business value\", () => pm.expect(r.data.output).to.include(\"4=25\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 Generate dummy input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/tools",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"action\": \"generate_payload\", \"source_format\": \"ISO\", \"direction\": \"RESPONSE\", \"xml_root\": \"payment\", \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.collectionVariables.set(\"samplePayloadJSON\", JSON.stringify(r.data.input_payload));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4 Render generated input",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/transformations/test",
+            "header": [
+              {
+                "value": "application/json",
+                "key": "Content-Type"
+              },
+              {
+                "value": "{{channelName}}",
+                "key": "x-channel-name"
+              },
+              {
+                "value": "{{serviceId}}",
+                "key": "x-service-id"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"direction\": \"RESPONSE\", \"source_format\": \"ISO\", \"target_format\": \"ISO\", \"input_payload\": {{samplePayloadJSON}}, \"template\": {{templateJSON}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+                  "pm.test(\"Rendered successfully\", () => pm.expect(r.data.passed).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Manual feedback - saves an unapproved synthetic example",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transformations/feedback",
+        "header": [
+          {
+            "value": "application/json",
+            "key": "Content-Type"
+          },
+          {
+            "value": "{{channelName}}",
+            "key": "x-channel-name"
+          },
+          {
+            "value": "{{serviceId}}",
+            "key": "x-service-id"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"context\": {\n    \"direction\": \"REQUEST\",\n    \"source\": {\n      \"payload\": {\n        \"name\": \"Alice\"\n      }\n    },\n    \"target\": {\n      \"payload\": {\n        \"fullName\": \"\"\n      }\n    },\n    \"mappings\": {\n      \"fullName\": \"name\"\n    }\n  },\n  \"template\": \"<#assign body=JsonUtils.getJsonAsMap(input)>{\\\"fullName\\\":\\\"${body.request.name?json_string}\\\"}\",\n  \"expected_output\": \"{\\\"fullName\\\":\\\"Alice\\\"}\",\n  \"approved\": false,\n  \"sanitized\": true,\n  \"validation_cases\": [\n    {\n      \"name\": \"Second name\",\n      \"input_payload\": {\n        \"name\": \"Bob\"\n      },\n      \"expected_output\": \"{\\\"fullName\\\":\\\"Bob\\\"}\"\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "const r = pm.response.json();",
+              "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });",
+              "pm.test(\"Unapproved feedback excluded from training\", () => pm.expect(r.data.dataset_eligible).to.eql(false));",
+              "pm.test(\"No automatic weight training\", () => pm.expect(r.data.active_model_learning_confirmed).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tools: inspect",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transformations/tools",
+        "header": [
+          {
+            "value": "application/json",
+            "key": "Content-Type"
+          },
+          {
+            "value": "{{channelName}}",
+            "key": "x-channel-name"
+          },
+          {
+            "value": "{{serviceId}}",
+            "key": "x-service-id"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"inspect\",\n  \"template\": \"<#assign body=JsonUtils.getJsonAsMap(input)>{\\\"fullName\\\":\\\"${body.request.name?json_string}\\\"}\",\n  \"other_template\": \"<#assign body=JsonUtils.getJsonAsMap(input)>{\\\"displayName\\\":\\\"${body.request.name?json_string}\\\"}\",\n  \"replacements\": []\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const r = pm.response.json();",
+              "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tools: compare",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transformations/tools",
+        "header": [
+          {
+            "value": "application/json",
+            "key": "Content-Type"
+          },
+          {
+            "value": "{{channelName}}",
+            "key": "x-channel-name"
+          },
+          {
+            "value": "{{serviceId}}",
+            "key": "x-service-id"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"compare\",\n  \"template\": \"<#assign body=JsonUtils.getJsonAsMap(input)>{\\\"fullName\\\":\\\"${body.request.name?json_string}\\\"}\",\n  \"other_template\": \"<#assign body=JsonUtils.getJsonAsMap(input)>{\\\"displayName\\\":\\\"${body.request.name?json_string}\\\"}\",\n  \"replacements\": []\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const r = pm.response.json();",
+              "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tools: revise",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transformations/tools",
+        "header": [
+          {
+            "value": "application/json",
+            "key": "Content-Type"
+          },
+          {
+            "value": "{{channelName}}",
+            "key": "x-channel-name"
+          },
+          {
+            "value": "{{serviceId}}",
+            "key": "x-service-id"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"revise\",\n  \"template\": \"<#assign body=JsonUtils.getJsonAsMap(input)>{\\\"fullName\\\":\\\"${body.request.name?json_string}\\\"}\",\n  \"other_template\": \"<#assign body=JsonUtils.getJsonAsMap(input)>{\\\"displayName\\\":\\\"${body.request.name?json_string}\\\"}\",\n  \"replacements\": [\n    {\n      \"find\": \"fullName\",\n      \"replace\": \"displayName\"\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "const r = pm.response.json();",
+              "pm.test(\"Response contract\", () => { pm.expect(r).to.have.all.keys(\"st\", \"msg\", \"msgId\", \"data\"); pm.expect(r.st).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
