@@ -25,19 +25,15 @@ It holds the database password and Sculpt token, so store it as a Secret:
 kubectl -n biller create secret generic transformation-agent-config-file --from-file=config.yaml
 ```
 
-```yaml
-# Deployment, under spec.template.spec
-containers:
-  - name: transformation-agent
-    volumeMounts:
-      - {name: config-file, mountPath: /app/backend/config.yaml, subPath: config.yaml, readOnly: true}
-volumes:
-  - name: config-file
-    secret: {secretName: transformation-agent-config-file}
+Deploy an image built from this version first; older images preset `AUTH_MODE` and ignore the file's value.
+Then mount the file and remove `envFrom` in one step:
+
+```sh
+kubectl -n biller patch deployment DEPLOYMENT_NAME --patch-file uat-deployment-patch.yaml
 ```
 
-A non-blank environment variable overrides the same key in the file. For file-only settings, remove `envFrom`
-for `transformation-agent-config`; otherwise its values, including `REPLACE_` placeholders, win.
+A non-blank environment variable overrides the same key in the file. The patch therefore removes
+`envFrom`; otherwise ConfigMap values, including `REPLACE_` placeholders, win. Check `env` for the same keys too.
 `APP_ENV` is always `production` in the image, which keeps the startup safety checks on.
 Restart the pods after changing the file.
 
