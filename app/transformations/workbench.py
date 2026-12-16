@@ -225,31 +225,6 @@ def parse_instructions(message, fields):
     return rules
 
 
-@_log_traced('app.transformations.workbench.derivation_kind', level=10)
-def derivation_kind(reason, chosen, sample):
-    kinds = {
-        'Explicit mapping': 'explicit',
-        CONFIRMED_REASON: 'learned',
-        SIMILAR_REASON: 'learned',
-        MODEL_REASON: 'learned',
-        'Fixed value': 'constant',
-        'Explicit business conditions': 'conditional',
-        'Suggested full-name join': 'concatenate',
-        'Suggested quantity × unitPrice': 'calculation',
-        'Scalar collection item': 'direct',
-        'Direct mapping': 'direct',
-        'Rename': 'rename',
-        'Semantic mapping': 'semantic',
-        'Flattened mapping': 'flatten',
-        'Nested mapping': 'nest',
-        'Formatted value': 'format',
-        'Sample value match': 'value',
-    }
-    if not chosen and sample not in (None, '', 0, 0.0):
-        return 'constant'
-    return kinds.get(reason, 'unmapped' if not chosen else 'semantic')
-
-
 @_log_traced('app.transformations.workbench.generate', level=10)
 def generate(request, learned=None, similar=(), model=None):
     from app.transformations.collection_filters import validate_filter
@@ -323,7 +298,7 @@ def generate(request, learned=None, similar=(), model=None):
                 pool = {n:pair for n,pair in sources.items() if owner(pair[0]) == target_owner(path) and not n.startswith('@') and not any(isinstance(p,int) and p>0 for p in pair[0])
                         # header is a legacy alias of headers; offering both makes every header match ambiguous.
                         and not (request.direction == 'REQUEST' and request.headers and pair[0][0] == 'header')}
-                chosen, confidence, reason = choose(path, pool, value)
+                chosen, confidence, reason = choose(path, pool)
                 # Identical names stand; everything weaker defers to what people approved.
                 guess = model.best(path, {n: pair[0] for n, pair in pool.items()}) if model and confidence < 1 else None
                 if guess:
@@ -347,8 +322,7 @@ def generate(request, learned=None, similar=(), model=None):
                     warnings.append(f'{name}: {reason}; verify this business rule before use.')
         if isinstance(chosen, str) and chosen.startswith('=') and chosen not in sources:
             constants[path] = fixed_value(chosen[1:], value, request.target.format.upper(), name)
-            rows.append({'target_field':name,'source_field':chosen,'confidence':1.0,'reason':'Fixed value',
-                         'derivation':derivation_kind('Fixed value', chosen, value)})
+            rows.append({'target_field':name,'source_field':chosen,'confidence':1.0,'reason':'Fixed value'})
             continue
         if chosen and chosen.startswith('@') and chosen not in sources:
             kind, _, fields = chosen[1:].partition(':')
@@ -363,8 +337,7 @@ def generate(request, learned=None, similar=(), model=None):
             mapped[path] = sources[chosen][0]
         else:
             warnings.append(f'{name}: no source mapping; sample value retained. Review before use.')
-        rows.append({'target_field': name, 'source_field': chosen or '', 'confidence': confidence, 'reason': reason,
-                     'derivation': derivation_kind(reason, chosen, value)})
+        rows.append({'target_field': name, 'source_field': chosen or '', 'confidence': confidence, 'reason': reason})
     rules = request.validations + parse_instructions(request.message, sources)
     active = []
     def source_expression(path):

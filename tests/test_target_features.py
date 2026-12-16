@@ -63,10 +63,12 @@ def test_model_generate_maps_failures(client, monkeypatch):
         assert client.post(API + 'model/generate', json=body).status_code == status
 
 
-def test_mappings_explain_their_derivation(client):
-    rows = call(client, 'generate', {'direction': 'REQUEST', 'source': {'payload': {'amount': 1}},
-        'target': {'payload': {'amount': 0, 'channel': 'APP'}}, 'mappings': {'channel': '=WEB'}})['mappings']
-    assert {row['target_field']: row['derivation'] for row in rows} == {'amount': 'direct', 'channel': 'constant'}
+def test_fields_are_matched_like_the_source_agent(client):
+    """Names that only share a concept are left for review, not guessed."""
+    data = call(client, 'generate', {'direction': 'REQUEST', 'source': {'payload': {'fee': 5, 'mobile_number': '1'}},
+        'target': {'payload': {'balance': 0, 'msisdn': ''}}})
+    assert {row['target_field']: row['source_field'] for row in data['mappings']} == {'balance': '', 'msisdn': 'mobile_number'}
+    assert data['unmapped_fields'] == ['balance']
 
 
 def stored(client, **filters):
