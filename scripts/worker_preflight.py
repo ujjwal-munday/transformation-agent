@@ -14,7 +14,7 @@ def configuration_errors(env):
 
 
 def main():
-    errors=configuration_errors(os.environ)
+    errors=configuration_errors(os.environ);java='checked'
     if not errors:
         try:
             import httpx
@@ -39,12 +39,14 @@ def main():
                 if active!=set(ids):errors.append('One or more configured operators are absent or inactive.')
             from app.transformations.runtime_client import FreeMarkerRuntimeClient
             health=FreeMarkerRuntimeClient().health()
-            if health.get('service')!='freemarker-runtime' or health.get('status')!='UP' or 'validation-stop-v1' not in health.get('capabilities',[]):
+            # Sculpt has no health endpoint; its first real render is the check.
+            if health.get('status')=='NOT_CHECKED':java='not_checked'
+            elif health.get('service')!='freemarker-runtime' or health.get('status')!='UP' or 'validation-stop-v1' not in health.get('capabilities',[]):
                 errors.append('Compatible FreeMarker runtime required.')
             if not status()['available']:errors.append('Registered model assets or dependencies unavailable.')
         except Exception:
             errors.append('Dependency check failed. Check database configuration, migration and renderer; details suppressed to protect credentials.')
-    print(json.dumps({'ready':not errors,'errors':errors,'training_started':False,'model_quality_verified':False}))
+    print(json.dumps({'ready':not errors,'errors':errors,'java_execution':java,'training_started':False,'model_quality_verified':False}))
     return 1 if errors else 0
 
 

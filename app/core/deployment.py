@@ -27,6 +27,6 @@ def validate_environment(env=None):
     if errors:
         raise RuntimeError(
             'Invalid deployment environment: ' + '; '.join(errors) + '. '
-            'Set these keys in config.yaml or directly under data in transformation-agent-config, '
-            'reference the ConfigMap through container envFrom.configMapRef, and restart the pods.'
+            'Set ordinary keys in config.yaml or transformation-agent-config and credentials in transformation-agent-secret, '
+            'reference both through container envFrom (configMapRef and secretRef), and restart the pods.'
         )

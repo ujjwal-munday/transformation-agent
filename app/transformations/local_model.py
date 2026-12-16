@@ -10,7 +10,9 @@ import subprocess
 import sys
 import threading
 
-ROOT=Path(__file__).resolve().parents[3]
+BACKEND=Path(__file__).resolve().parents[2]
+# Model files sit beside app/ in this repository, and one level up in the container image.
+ROOT=BACKEND if (BACKEND/'model-runs').is_dir() else BACKEND.parent
 RUN='expanded-resume-20260921-114948'
 CHECKPOINT='checkpoint.pt'
 XML_TARGETS=('value','total','totalAmount','result')
@@ -26,7 +28,7 @@ def _invoke_worker(payload):
     env={**child_environment(),'CUDA_VISIBLE_DEVICES':'-1'}
     process=subprocess.Popen([sys.executable,'-m','scripts.local_model_worker'],
         stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=None,text=True,
-        cwd=ROOT/'backend',env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        cwd=BACKEND,env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     try:
         stdout,stderr=process.communicate(payload,timeout=120)
     except subprocess.TimeoutExpired:

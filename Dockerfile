@@ -12,7 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app/backend
 
 # CPU PyTorch supports the existing model and feedback-training worker.
-COPY backend/requirements.txt backend/requirements-training.txt ./
+COPY requirements.txt requirements-training.txt ./
 RUN python -m pip install -r requirements.txt \
     && python -m pip install -r requirements-training.txt \
        --index-url https://download.pytorch.org/whl/cpu \
@@ -21,10 +21,10 @@ RUN python -m pip install -r requirements.txt \
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --create-home app
 
-COPY --chown=app:app backend/app ./app
-COPY --chown=app:app backend/scripts ./scripts
-COPY --chown=app:app backend/alembic ./alembic
-COPY --chown=app:app backend/alembic.ini ./alembic.ini
+COPY --chown=app:app app ./app
+COPY --chown=app:app scripts ./scripts
+COPY --chown=app:app alembic ./alembic
+COPY --chown=app:app alembic.ini ./alembic.ini
 COPY --chown=app:app model-runs/expanded-resume-20260921-114948/ /app/model-runs/expanded-resume-20260921-114948/
 RUN chown app:app /app/model-runs
 

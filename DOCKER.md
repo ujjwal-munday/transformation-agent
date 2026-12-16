@@ -35,7 +35,8 @@ and volume:
 docker run -d --name transformation-worker --no-healthcheck --env-file /secure/deploy.env -v transformation-models:/app/model-runs transformation-agent:1.0 python -m scripts.serve_feedback_jobs --poll-seconds 10
 ```
 
-The API healthcheck uses `/health` for liveness; use `/ready` for deployment
+The API healthcheck uses `/transformation-agent/health` for liveness; use
+`/transformation-agent/ready` for deployment
 readiness. Monitor worker process/logs separately. Logs go to stderr. Keep the
 backend behind the organisation's authenticated gateway; do not expose it
 directly to the public internet. No credentials are embedded in the image.

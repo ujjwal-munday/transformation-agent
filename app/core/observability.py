@@ -121,7 +121,8 @@ _ROUTES = frozenset({
     '/api/v2/transformations/mapping-fields', '/api/v2/transformations/generate',
     '/api/v2/transformations/test', '/api/v2/transformations/tools',
     '/api/v2/transformations/feedback', '/api/v2/transformations/model',
-    '/api/v2/transformations/model/generate',
+    '/api/v2/transformations/model/generate', '/api/v2/transformations/documents',
+    '/api/v2/transformations/presets', '/api/v2/transformations/onboard',
 })
 
 

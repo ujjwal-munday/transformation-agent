@@ -1,6 +1,6 @@
 # Run the existing model
 
-From `D:\transformatio-agent\backend`:
+From this project's directory:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.check_model --amount 25 --target value --format JSON

@@ -20,7 +20,8 @@ from app.transformations.diagnostics import suggest, findings
 from app.schemas.transformations import TransformationTestRequest
 from app.transformations.json_validation import strict_json
 from app.transformations.runtime_client import FreeMarkerRuntimeClient
-from app.transformations.workbench import generate, normalize, xml_root, leaves, path_name
+from app.transformations.workbench import generate, normalize, xml_root, leaves, path_name, LEARNED_REASONS, MODEL_REASON
+from app.services.field_learning import current_model
 from app.transformations.template_corrections import correct_bare_references
 
 
@@ -166,62 +167,103 @@ def memory_context(request):
 
 @_log_traced('app.services.transformations.select_memory', level=20)
 def select_memory(db, user_id, request):
-    """Merge every confirmed field that still exists in this request.
-
-    A later lesson wins for the same target field. The rest of the payload may differ.
-    """
-    context = memory_context(request)
-    source_paths = set(context['source_paths'])
-    target_paths = set(context['target_paths'])
-    rows = db.query(KnowledgeItemModel).filter(
-        KnowledgeItemModel.user_id == user_id,
-        KnowledgeItemModel.source == 'user-feedback',
-        KnowledgeItemModel.knowledge_type.in_(('FIELD_MAPPING', 'TRANSFORMATION_PATTERN')),
-    ).all()
-    chosen, validations, rejected = {}, {}, False
+    context, key = memory_context(request), pattern_key(request)
+    rows = db.query(KnowledgeItemModel).filter_by(user_id=user_id,source='user-feedback',
+        knowledge_type='TRANSFORMATION_PATTERN').all()
+    compatible = []
     for row in rows:
-        metadata = row.metadata_json or {}
-        if any(metadata.get(k) != context[k] for k in ('direction', 'source_format', 'target_format')):
-            continue
-        created = row.created_at.isoformat() if hasattr(row.created_at, 'isoformat') else str(row.created_at or '')
-        stamp = (metadata.get('feedback_at') or created, row.id)
-        blocked = metadata.get('status') == 'rejected'
-        value = row.value or {}
-        if row.knowledge_type == 'FIELD_MAPPING':
-            pairs = [(value.get('target_field', value.get('target')), value.get('source_field', value.get('source')))]
-        else:
-            pairs = list(value.get('mappings', {}).items())
-        for target, source in pairs:
-            if not target or not source:
-                continue
-            matches = [target] if target in target_paths else [
-                path for path in target_paths if path.endswith('.' + target)]
-            if len(matches) != 1:
-                continue
-            target = matches[0]
-            if not (isinstance(source, str) and source.startswith('@')) and source not in source_paths:
-                continue
-            previous = chosen.get(target)
-            if previous and previous[0] >= stamp:
-                continue
-            if blocked:
-                rejected = True
-                chosen[target] = (stamp, '', row.id)
-                continue
-            chosen[target] = (stamp, source, row.id)
-    by_id = {row.id: row for row in rows}
-    for target, (_, source, row_id) in chosen.items():
-        if not source:
-            continue
-        for rule in (by_id[row_id].value or {}).get('validations') or []:
-            if rule.get('field') in (None, target):
-                validations[(rule.get('field'), rule.get('type'))] = rule
-    mappings = {target: source for target, (_, source, _) in chosen.items() if source}
-    if not mappings and not rejected:
+        metadata = row.metadata_json
+        same_scope = all(metadata.get(k) == context[k] for k in ('direction','source_format','target_format','target_paths'))
+        if row.key == key or (same_scope and metadata.get('source_paths') and set(metadata['source_paths']) <= set(context['source_paths'])):
+            compatible.append(row)
+    if not compatible:
         return None
-    return {'mappings': mappings, 'validations': list(validations.values()),
-            'ids': sorted({row_id for _, source, row_id in chosen.values() if source}),
-            'rejected': rejected and not mappings}
+    # Feedback order, not generation order; later renders must not change which correction wins.
+    return max(compatible, key=lambda row:(row.metadata_json.get('feedback_at') or row.created_at.isoformat(), row.id))
+
+
+# Below this share of common target fields, two payloads are treated as unrelated.
+SIMILAR_TARGETS = 0.5
+
+
+@_log_traced('app.services.transformations.select_similar', level=20)
+def select_similar(db, user_id, request):
+    """Closest approved scenario with the same direction and formats, or None."""
+    context = memory_context(request)
+    targets, sources = set(context['target_paths']), set(context['source_paths'])
+    def overlap(left, right):
+        return len(left & right) / (len(left | right) or 1)
+    best = None
+    for row in db.query(KnowledgeItemModel).filter_by(user_id=user_id, source='user-feedback',
+                                                      knowledge_type='TRANSFORMATION_PATTERN').all():
+        metadata = row.metadata_json
+        if metadata.get('status') == 'rejected' or any(
+                metadata.get(k) != context[k] for k in ('direction', 'source_format', 'target_format')):
+            continue
+        shared = overlap(targets, set(metadata.get('target_paths') or ()))
+        if shared < SIMILAR_TARGETS:
+            continue
+        rank = (shared, overlap(sources, set(metadata.get('source_paths') or ())),
+                metadata.get('feedback_at') or row.created_at.isoformat(), row.id)
+        if best is None or rank > best[0]:
+            best = (rank, row)
+    return best[1] if best else None
+
+
+def merge_validations(remembered, explicit):
+    # Explicit edits replace remembered rules of the same field/type, never accumulate duplicates.
+    merged = {(r['field'], r['type']): r for r in remembered}
+    merged.update({(r['field'], r['type']): r for r in explicit})
+    return list(merged.values())
+
+
+@_log_traced('app.services.transformations.apply_learning', level=20)
+def apply_learning(request, user_id, db):
+    """Return the request with remembered rules, learned mappings and reuse details."""
+    result = {'match': 'none', 'pattern_id': None, 'warnings': [],
+              'status': 'No compatible confirmed scenario found.'}
+    pattern = select_memory(db, user_id, request)
+    if pattern and pattern.metadata_json.get('status') != 'rejected':
+        # An explicit condition or mapping replaces whatever was remembered for that target.
+        decided = {rule['target'] for rule in request.conditions} | {t for t, s in request.mappings.items() if s}
+        request = request.model_copy(update={
+            'validations': merge_validations(pattern.value['validations'], request.validations),
+            'conditions': request.conditions + [r for r in pattern.value.get('conditions') or [] if r['target'] not in decided],
+            'filters': request.filters or pattern.value.get('filters') or []})
+        result.update(match='exact', pattern_id=pattern.id,
+                      status=f'Confirmed scenario #{pattern.id} loaded. Explicit review edits take priority.')
+        return request, dict(pattern.value['mappings']), result
+    if pattern:
+        result['status'] = f'Scenario #{pattern.id} was rejected; its mappings were not reused.'
+        return request, {}, result
+    pattern = select_similar(db, user_id, request)
+    if pattern is None:
+        return request, {}, result
+    metadata = {'addProps': request.additionalProperties, 'headers': request.headers, 'header': request.headers}
+    available = {path_name(path) for path, _ in
+                 list(leaves(normalize(request.source.payload, request.source.format))) + list(leaves(metadata))}
+    targets = {path_name(path) for path, _ in leaves(normalize(request.target.payload, request.target.format))}
+    def usable(source):
+        if source.startswith('='):
+            return True
+        # Derived values look like @fullname:first|last and need every part.
+        parts = source.partition(':')[2].split('|') if source.startswith('@') else [source]
+        return all(part in available for part in parts)
+    # A remembered blank only means "no source in that payload"; this one may have a match.
+    learned = {target: source for target, source in pattern.value['mappings'].items()
+               if source and target in targets and usable(source)}
+    if not learned:
+        return request, {}, result
+    kept, dropped = [], []
+    for rule in pattern.value['validations']:
+        fields = [rule['field']] + list(rule.get('fallback_fields') or [])
+        (kept if all(field in available for field in fields) else dropped).append(rule)
+    request = request.model_copy(update={'validations': merge_validations(kept, request.validations)})
+    result.update(match='similar', pattern_id=pattern.id, status=f'Similar confirmed scenario #{pattern.id} reused field by field. '
+                  'Review these mappings, then approve feedback to confirm this payload shape.')
+    result['warnings'] = [f"Learned validation {rule['field']} {rule['type']} was not reused: its fields are not in this source."
+                          for rule in dropped]
+    return request, learned, result
 
 
 @_log_traced('app.services.transformations.confirm_pattern', level=20)
@@ -229,44 +271,18 @@ def confirm_pattern(request: TransformationChatRequest,
                     current_user: UserModel, db: Session):
     try:
         data = generate(request)
-        learned_mappings = {row['target_field']: row['source_field'] for row in data['mappings'] if row['source_field']}
-        recorded = {**memory_context(request), 'feedback_at': datetime.now(timezone.utc).isoformat(), 'status': 'confirmed'}
+        # Condition-controlled targets have no source mapping to learn.
+        controlled = {rule.get('target') for rule in request.conditions}
         KnowledgeService(PostgresKnowledgeRepository(db)).learn_from_feedback(
             KnowledgeType.TRANSFORMATION_PATTERN, pattern_key(request),
-            {'mappings': learned_mappings, 'validations': data['validations']}, current_user.id,
-            metadata=recorded)
-        store_field_mappings(db, current_user.id, recorded, learned_mappings)
+            {'mappings': {row['target_field']: row['source_field'] for row in data['mappings']
+                          if row['target_field'] not in controlled},
+             'validations': data['validations'], 'conditions': data['conditions'], 'filters': data['filters']}, current_user.id,
+            metadata={**memory_context(request),'feedback_at':datetime.now(timezone.utc).isoformat(),'status':'confirmed'})
     except (ValueError, TypeError) as exc:
         _log_exception('app.services.transformations:163', handled=True)
         raise HTTPException(422, str(exc)) from exc
     return {'success': True, 'message': 'Confirmed mappings and validation rules saved for this direction and payload shape.'}
-
-
-def store_field_mappings(db, user_id, metadata, mappings):
-    """Keep one confirmed row per target field so later lessons do not replace the others."""
-    direction = metadata['direction']
-    source_format = metadata['source_format']
-    target_format = metadata['target_format']
-    service = KnowledgeService(PostgresKnowledgeRepository(db))
-    saved = []
-    for target, source in mappings.items():
-        if not isinstance(source, str) or not source:
-            continue
-        item = service.learn_from_feedback(
-            KnowledgeType.FIELD_MAPPING,
-            f'field:{direction}:{source_format}:{target_format}:{target}',
-            {'target_field': target, 'source_field': source},
-            user_id,
-            metadata={
-                'direction': direction,
-                'source_format': source_format,
-                'target_format': target_format,
-                'feedback_at': metadata.get('feedback_at'),
-                'status': 'confirmed',
-            },
-        )
-        saved.append(item.id)
-    return saved
 
 
 @_log_traced('app.services.transformations.save_run', level=20)
@@ -278,40 +294,54 @@ def save_run(db, user, event, message, data):
     )
 
 
-@_log_traced('app.services.transformations.transformation_chat', level=20)
-def transformation_chat(request: TransformationChatRequest,
-                        current_user: UserModel,
-                        db: Session):
+@_log_traced('app.services.transformations.compose', level=20)
+def compose(request: TransformationChatRequest, current_user: UserModel, db: Session):
+    """Generate with everything learned so far. Returns the effective request and the result."""
     repository = PostgresKnowledgeRepository(db)
     learned = {}
+    for item in (repository.find_by_type('FIELD_MAPPING', current_user.id) if request.use_learned else []):
+        # Older versions stored rows keyed field:<direction>:<formats>. They apply to one direction only,
+        # and the confirmed scenario saved with them already holds the same mappings.
+        if item.source == 'user-feedback' and not item.key.startswith('field:'):
+            value = item.value
+            learned[value.get('target_field', value.get('target', ''))] = value.get('source_field', value.get('source', ''))
     try:
-        reused = False
-        pattern = None
-        learning_status = 'Learning reuse is off.' if not request.use_learned else 'No confirmed field mapping matches these samples.'
+        learning = {'match': 'none', 'warnings': [], 'status': 'Learning reuse is off.'}
         if request.use_learned:
-            pattern = select_memory(db, current_user.id, request)
-            if pattern and pattern['mappings']:
-                learned.update(pattern['mappings'])
-                # Explicit edits replace remembered rules of the same field/type, never accumulate duplicates.
-                merged = {(r['field'], r['type']): r for r in pattern['validations']}
-                merged.update({(r['field'], r['type']): r for r in request.validations})
-                request = request.model_copy(update={'validations': list(merged.values())})
-                reused = True
-                learning_status = f'{len(pattern["mappings"])} confirmed field mappings loaded from feedback. Explicit review edits take priority.'
-            elif pattern and pattern['rejected']:
-                learning_status = 'Confirmed field mappings were rejected and were not reused.'
-        data = generate(request, learned)
-        data['learned_pattern_used'] = reused
-        data['learning_status'] = learning_status
-        data['learned_mapping_count'] = sum(row['reason'] == 'Confirmed mapping from feedback' for row in data['mappings'])
+            request, remembered, learning = apply_learning(request, current_user.id, db)
+            learned.update(remembered)
+        model = current_model(current_user.id, db) if request.use_learned else None
+        data = generate(request, learned, set(remembered) if learning['match'] == 'similar' else (), model)
+        data['warnings'] += learning['warnings']
+        data['learned_pattern_used'] = learning['match'] != 'none'
+        data['learned_match'] = learning['match']
+        data['learning_status'] = learning['status']
+        data['learned_mapping_count'] = sum(row['reason'] in LEARNED_REASONS for row in data['mappings'])
+        data['model_mapping_count'] = sum(row['reason'] == MODEL_REASON for row in data['mappings'])
+        controlled = {rule['target'] for rule in request.conditions}
+        data['unmapped_fields'] = [row['target_field'] for row in data['mappings']
+                                   if not row['source_field'] and row['target_field'] not in controlled]
     except (ValueError, TypeError, KeyError) as exc:
         _log_exception('app.services.transformations:205', handled=True)
         raise HTTPException(422, str(exc)) from exc
     except Exception as exc:
         _log_exception('app.services.transformations:207', handled=True)
         raise HTTPException(422, f'Could not parse the payload: {exc}') from exc
+    return request, data
+
+
+def preview(request: TransformationChatRequest, current_user: UserModel, db: Session):
+    """The same result as generation, without adding to history."""
+    return compose(request, current_user, db)[1]
+
+
+@_log_traced('app.services.transformations.transformation_chat', level=20)
+def transformation_chat(request: TransformationChatRequest,
+                        current_user: UserModel,
+                        db: Session):
+    request, data = compose(request, current_user, db)
     data['request'] = request.model_dump()
-    candidate = KnowledgeService(repository).learn(
+    candidate = KnowledgeService(PostgresKnowledgeRepository(db)).learn(
         KnowledgeType.TRANSFORMATION_PATTERN, pattern_key(request),
         {'mappings': {r['target_field']: r['source_field'] for r in data['mappings']},
          'validations': data['validations']}, data['confidence'],
