@@ -1,0 +1,7 @@
+# Git must not change line endings inside these files.
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.jar binary
+*.pt binary
+*.cmd text eol=crlf

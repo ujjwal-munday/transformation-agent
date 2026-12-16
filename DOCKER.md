@@ -13,6 +13,32 @@ settings. Database and Java URLs must be reachable from inside the container;
 localhost refers to the container itself. No Java renderer or PostgreSQL server
 is bundled in this image.
 
+## UAT: settings from config.yaml
+
+Copy `config.yaml.example` to `config.yaml`, fill in the UAT values and keep it out of Git and the image.
+Use one `KEY: "value"` per line, without nesting or comments after a value. The API, migrations,
+scripts and training worker all read it from `/app/backend/config.yaml`, or from the path in `CONFIG_FILE`.
+
+It holds the database password and Sculpt token, so store it as a Secret:
+
+```sh
+kubectl -n biller create secret generic transformation-agent-config-file --from-file=config.yaml
+```
+
+Deploy an image built from this version first; older images preset `AUTH_MODE` and ignore the file's value.
+Then mount the file and remove `envFrom` in one step:
+
+```sh
+kubectl -n biller patch deployment DEPLOYMENT_NAME --patch-file uat-deployment-patch.yaml
+```
+
+A non-blank environment variable overrides the same key in the file. The patch therefore removes
+`envFrom`; otherwise ConfigMap values, including `REPLACE_` placeholders, win. Check `env` for the same keys too.
+`APP_ENV` is always `production` in the image, which keeps the startup safety checks on.
+Restart the pods after changing the file.
+
+## Migrations and start
+
 Run database migrations once before deploying the API:
 
 ```sh
@@ -35,7 +61,8 @@ and volume:
 docker run -d --name transformation-worker --no-healthcheck --env-file /secure/deploy.env -v transformation-models:/app/model-runs transformation-agent:1.0 python -m scripts.serve_feedback_jobs --poll-seconds 10
 ```
 
-The API healthcheck uses `/health` for liveness; use `/ready` for deployment
+The API healthcheck uses `/transformation-agent/health` for liveness; use
+`/transformation-agent/ready` for deployment
 readiness. Monitor worker process/logs separately. Logs go to stderr. Keep the
 backend behind the organisation's authenticated gateway; do not expose it
 directly to the public internet. No credentials are embedded in the image.

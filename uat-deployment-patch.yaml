@@ -1,0 +1,18 @@
+# UAT: mount config.yaml from a Secret and stop loading settings with envFrom. Steps: DOCKER.md.
+# The container name must match the one in your Deployment.
+# envFrom: null removes every envFrom entry, not only transformation-agent-config.
+spec:
+  template:
+    spec:
+      containers:
+        - name: transformation-agent
+          envFrom: null
+          volumeMounts:
+            - name: config-file
+              mountPath: /app/backend/config.yaml
+              subPath: config.yaml
+              readOnly: true
+      volumes:
+        - name: config-file
+          secret:
+            secretName: transformation-agent-config-file

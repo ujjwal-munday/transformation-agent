@@ -4,8 +4,14 @@ import re
 from difflib import SequenceMatcher
 
 
+def local_name(value):
+    """Match namespaced XML elements by their business name, not their namespace URI."""
+    return re.sub(r'^\{[^}]*\}', '', str(value))
+
+
 @_log_traced('app.transformations.structure.tokens', level=10)
 def tokens(value):
+    value = local_name(value)
     words = {w.lower().removesuffix('s') for w in re.sub(r'([a-z])([A-Z])', r'\1 \2', str(value)).replace('_', ' ').split()}
     synonyms = {'line':'item','entry':'item','record':'item','product':'item'}
     return {synonyms.get(word, word) for word in words}
@@ -23,7 +29,7 @@ def collections(value, xml=False, path=()):
         for key, child in value.items():
             child_path = path + (key,)
             # XML can show only one item in a plural wrapper; DOM still exposes a sequence.
-            if xml and path and isinstance(child, (dict,str)) and tokens(key) & tokens(path[-1]) and str(path[-1]).lower() != str(key).lower():
+            if xml and path and isinstance(child, (dict,str)) and tokens(key) & tokens(path[-1]) and local_name(path[-1]).lower() != local_name(key).lower():
                 found[child_path] = child_path
             found.update(collections(child, xml, child_path))
     return found
@@ -88,96 +94,35 @@ ALIASES = {
     'reference': {'transactionid','reference','referenceid'},
     'id': {'customerid','subscriberid','id'},
 }
-
-# Concepts connect names that differ more than spelling. Generic words stay in ALIASES
-# so one shared token cannot pull every identifier together.
-CONCEPTS = {
-    'money': {'amount','amt','total','totalamount','charge','fee','paymentamount','paidamount','balance',
-              'price','unitprice','chargeamount','grossamount','netamount','tax','settledamount',
-              'requestedamount','debitamount','creditamount','transferamount'},
-    'person': {'fullname','customername','displayname','subscribername','payername','cardholdername'},
-    'phone': {'msisdn','mobilenumber','phonenumber','customerphone'},
-    'currency': {'currencycode','curr'},
-}
-
-
-@_log_traced('app.transformations.structure.canonical_name', level=10)
-def canonical_name(value):
-    return re.sub(r'[_\s-]+', '', str(value)).lower()
-
-
-@_log_traced('app.transformations.structure.concept_of', level=10)
-def concept_of(leaf):
-    for name, words in CONCEPTS.items():
-        if leaf in words:
-            return name
-    return None
-
-
-@_log_traced('app.transformations.structure.placeholder', level=10)
-def placeholder(value):
-    return value is None or value == '' or value == 0 or value == 0.0
-
-
-@_log_traced('app.transformations.structure.same_business_value', level=10)
-def same_business_value(left, right):
-    if placeholder(left) or placeholder(right) or isinstance(left, bool) or isinstance(right, bool):
-        return left == right and not placeholder(left) and type(left) is type(right)
-    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-        return left == right
-    if isinstance(left, (int, float)) and isinstance(right, str) or isinstance(right, (int, float)) and isinstance(left, str):
-        try:
-            return float(left) == float(right)
-        except (TypeError, ValueError):
-            return False
-    return isinstance(left, str) and isinstance(right, str) and left.strip() == right.strip()
+# Phone and transaction-reference names are interchangeable in either direction.
+for _group in ({'msisdn','mobilenumber','mobileno','phonenumber','phone','mobile'},
+               {'transactionid','txnid','reference','referenceid'}):
+    for _name in _group:
+        ALIASES[_name] = ALIASES.get(_name, set()) | _group
 
 
 @_log_traced('app.transformations.structure.choose', level=10)
-def choose(target_path, candidates, target_value=None):
-    # Names and parent context only. Equal sample values do not create a mapping. An ambiguous tie is left unmapped.
-    leaf = canonical_name(target_path[-1])
+def choose(target_path, candidates):
+    # Partner contracts often vary only in casing and separators.
+    canonical = lambda value: re.sub(r'[_\s-]+', '', local_name(value)).lower()
+    leaf = canonical(target_path[-1])
     aliases = ALIASES.get(leaf, {leaf})
-    target_concept = concept_of(leaf)
     scored = []
     for name, (path, value) in candidates.items():
-        source_leaf = canonical_name(path[-1])
-        score, kind = 0, None
-        if source_leaf == leaf:
-            score = 1.0
-            kind = 'rename' if canonical_name(path[-1]) == leaf and str(path[-1]) != str(target_path[-1]) else 'direct'
-            if len(path) > len(target_path):
-                kind = 'flatten'
-            elif len(path) < len(target_path):
-                kind = 'nest'
-        elif source_leaf in aliases:
-            score, kind = .94, 'semantic'
-        else:
-            source_concept = concept_of(source_leaf)
-            if target_concept and source_concept == target_concept:
-                score, kind = .90, 'semantic'
-            else:
-                ratio = SequenceMatcher(None, leaf, source_leaf).ratio()
-                if ratio >= .82:
-                    score, kind = ratio, 'rename'
-        if score and not placeholder(target_value) and same_business_value(target_value, value) and type(target_value) is not type(value):
-            kind = 'format'
-        if score:
-            context = set().union(*(tokens(part) for part in target_path[:-1]))
-            source_context = set().union(*(tokens(part) for part in path[:-1]))
-            if 'subscriber' in context:
-                context.add('customer')
-            score += .04 * len(context & source_context)
-            scored.append((score, name, kind))
+        source_leaf = canonical(path[-1])
+        score = 1.0 if source_leaf == leaf else .94 if source_leaf in aliases else 0
+        # Only close lexical matches; unrelated "id" fields must not win on a generic suffix.
+        if not score:
+            score = SequenceMatcher(None, leaf, source_leaf).ratio()
+            if score < .82:
+                continue
+        context = set().union(*(tokens(p) for p in target_path[:-1]))
+        source_context = set().union(*(tokens(p) for p in path[:-1]))
+        if 'subscriber' in context:
+            context.add('customer')
+        score += .04 * len(context & source_context)
+        scored.append((score, name))
     scored.sort(reverse=True)
-    if not scored or (len(scored) > 1 and abs(scored[0][0] - scored[1][0]) < .02):
+    if not scored or (len(scored)>1 and abs(scored[0][0]-scored[1][0])<.02):
         return '', 0, 'No unambiguous field match'
-    reasons = {
-        'direct': 'Direct mapping',
-        'rename': 'Rename',
-        'semantic': 'Semantic mapping',
-        'flatten': 'Flattened mapping',
-        'nest': 'Nested mapping',
-        'format': 'Formatted value',
-    }
-    return scored[0][1], min(scored[0][0], 1), reasons[scored[0][2]]
+    return scored[0][1], min(scored[0][0],1), 'Context-aware field match'

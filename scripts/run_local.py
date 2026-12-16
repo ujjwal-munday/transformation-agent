@@ -7,12 +7,14 @@ import secrets
 import subprocess
 import sys
 
+CONTEXT_PATH='/transformation-agent'  # Must match app.main, which cannot be imported before configuration.
+
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check',action='store_true')
     args=parser.parse_args()
-    root=Path(__file__).resolve().parents[2]
+    root=Path(__file__).resolve().parents[1]
     private=root/'runtime-private'
     private.mkdir(exist_ok=True)
     config_file=private/'local-config.json'
@@ -25,7 +27,7 @@ def main():
         GATEWAY_SHARED_SECRET=config['gateway_key'],CORS_ORIGINS='http://127.0.0.1:8020')
     if args.check:
         import httpx
-        base=f"http://127.0.0.1:{config['port']}/api/v2"
+        base=f"http://127.0.0.1:{config['port']}{CONTEXT_PATH}/api/v2"
         headers={'X-Gateway-Key':config['gateway_key'],'X-Authenticated-User':config['subject']}
         with httpx.Client(timeout=20,headers=headers) as client:
             health=client.get(base+'/health');assert health.status_code==200,health.text
@@ -52,11 +54,11 @@ def main():
         (root/'sample-data'/'standalone-live-check.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
         print(json.dumps(report,indent=2))
         return
-    subprocess.run([sys.executable,'-m','alembic','upgrade','head'],cwd=root/'backend',check=True)
+    subprocess.run([sys.executable,'-m','alembic','upgrade','head'],cwd=root,check=True)
     subprocess.run([sys.executable,'-m','scripts.provision_gateway_user','--subject',config['subject'],
-        '--email','standalone-local@example.invalid'],cwd=root/'backend',check=True)
+        '--email','standalone-local@example.invalid'],cwd=root,check=True)
     import uvicorn
-    print('Local-only standalone API: http://127.0.0.1:8020/api/v2/docs',flush=True)
+    print(f"Local-only standalone API: http://127.0.0.1:{config['port']}{CONTEXT_PATH}/api/v2/docs",flush=True)
     print('Uses isolated SQLite. Gateway test credentials are in runtime-private/local-config.json; do not share that file.',flush=True)
     uvicorn.run('app.main:app',host='127.0.0.1',port=config['port'],access_log=False)
 

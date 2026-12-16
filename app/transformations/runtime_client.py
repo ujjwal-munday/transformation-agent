@@ -1,11 +1,32 @@
 from app.core.observability import traced as _log_traced, exception_event as _log_exception
 from typing import Any, Dict
 import json
+import re
 
 import httpx
 from dataclasses import replace
 from app.core.runtime_settings import RuntimeSettings
 from app.transformations.request_context import runtime_template
+
+
+STOP = re.compile(r'''<#stop\s+(\(?\s*"(?:\\.|[^"\\])*"(?:\s*\+\s*"(?:\\.|[^"\\])*")*\s*\)?)\s*>''')
+
+
+def stop_message(template, error):
+    """Return the template's own <#stop> message reported by Sculpt, or None.
+
+    Sculpt has no typed validation error. FreeMarker puts the stop message at the start
+    of its error text, so only a message declared in this template, at the start of a
+    line and not followed by more words, is accepted. Anything else stays a render failure.
+    """
+    for match in STOP.finditer(template):
+        try:
+            message = ''.join(json.loads(part) for part in re.findall(r'"(?:\\.|[^"\\])*"', match[1]))
+        except ValueError:
+            continue
+        if message.strip() and re.search(r'(?:^|\n|Cause given:\s*)' + re.escape(message) + r'\s*(?:\n|$)', error):
+            return message
+    return None
 
 
 class FreeMarkerRuntimeClient:
@@ -89,7 +110,11 @@ class FreeMarkerRuntimeClient:
                 result = {'success': True, 'output': result['data']}
             else:
                 detail = result.get('validationError') or result.get('devErrorMessage') or result.get('msg') or 'Sculpt rejected the transformation.'
-                result = {'success': False, 'output': '', 'error': detail if isinstance(detail, str) else json.dumps(detail)}
+                detail = detail if isinstance(detail, str) else json.dumps(detail)
+                result = {'success': False, 'output': '', 'error': detail}
+                message = stop_message(template, detail)
+                if message is not None:
+                    result.update(error_kind='validation_stop', validation_message=message)
             if not isinstance(result, dict) or not isinstance(result.get('success'), bool):
                 raise ValueError('Invalid execution response.')
             if result['success'] and not isinstance(result.get('output'), str):

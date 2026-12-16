@@ -14,6 +14,11 @@ from app.transformations.json_validation import strict_json, finite_values
 
 PREAMBLE = '<#setting number_format="computer">\n<#setting boolean_format="c">\n<#assign body = JsonUtils.getJsonAsMap(input)>\n'
 
+CONFIRMED_REASON = 'Confirmed mapping from feedback'
+SIMILAR_REASON = 'Mapping from a similar approved scenario'
+LEARNED_REASONS = (CONFIRMED_REASON, SIMILAR_REASON)
+MODEL_REASON = 'Matched by the model from approved mappings'
+
 
 @_log_traced('app.transformations.workbench.literal', level=10)
 def literal(value):
@@ -91,6 +96,42 @@ def path_name(path):
     return '.'.join(map(str, path))
 
 
+def fixed_value(text, sample, fmt, name):
+    """A mapping written as =VALUE always sends VALUE, typed like the target sample."""
+    if fmt != 'JSON':
+        if fmt == 'ISO' and ('\n' in text or '\r' in text):
+            raise ValueError(f'The fixed value for {name} must not contain line breaks.')
+        return text
+    if text == '' and not isinstance(sample, str):
+        return None
+    if isinstance(sample, bool):
+        if text.lower() not in ('true', 'false'):
+            raise ValueError(f'The fixed value for {name} must be true or false.')
+        return text.lower() == 'true'
+    if isinstance(sample, (int, float)):
+        if not re.fullmatch(r'-?\d{1,15}(\.\d{1,10})?', text):
+            raise ValueError(f'The fixed value for {name} must be a number.')
+        return float(text) if '.' in text else int(text)
+    return text
+
+
+def accessor(part):
+    """FreeMarker access for one path part; lxml names namespaced XML elements {uri}name."""
+    if isinstance(part, int):
+        return f'[{part}]'
+    if re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', part):
+        return '.' + part
+    return f'[{literal(part)}]'
+
+
+def xml_accessor(part):
+    # XPath needs no <#ftl ns_prefixes> header and works whatever prefix the sender uses.
+    match = re.fullmatch(r"\{([^}']*)\}([^']+)", part) if isinstance(part, str) else None
+    if not match:
+        return accessor(part)
+    return f'[{literal(f"*[local-name()=\'{match[2]}\' and namespace-uri()=\'{match[1]}\']")}]'
+
+
 @_log_traced('app.transformations.workbench.expression', level=10)
 def expression(path, source_format='JSON', direction='RESPONSE'):
     metadata = direction.upper() == 'REQUEST' and path and path[0] in ('addProps','header','headers')
@@ -100,9 +141,8 @@ def expression(path, source_format='JSON', direction='RESPONSE'):
         path = path[1:]
     if direction.upper() == 'REQUEST' and not metadata and (not path or path[0] != 'request' or len(path) == 1):
         path = ('request',) + path
-    return 'body' + ''.join(f'[{part}]' if isinstance(part, int) else
-                            '.' + part if re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', part) else
-                            f'[{literal(part)}]' for part in path)
+    access = xml_accessor if source_format.upper() == 'XML' and not metadata else accessor
+    return 'body' + ''.join(access(part) for part in path)
 
 
 @_log_traced('app.transformations.workbench.validation_blocks', level=10)
@@ -185,30 +225,8 @@ def parse_instructions(message, fields):
     return rules
 
 
-@_log_traced('app.transformations.workbench.derivation_kind', level=10)
-def derivation_kind(reason, chosen, sample):
-    kinds = {
-        'Explicit mapping': 'explicit',
-        'Confirmed mapping from feedback': 'learned',
-        'Explicit business conditions': 'conditional',
-        'Suggested full-name join': 'concatenate',
-        'Suggested quantity × unitPrice': 'calculation',
-        'Scalar collection item': 'direct',
-        'Direct mapping': 'direct',
-        'Rename': 'rename',
-        'Semantic mapping': 'semantic',
-        'Flattened mapping': 'flatten',
-        'Nested mapping': 'nest',
-        'Formatted value': 'format',
-        'Sample value match': 'value',
-    }
-    if not chosen and sample not in (None, '', 0, 0.0):
-        return 'constant'
-    return kinds.get(reason, 'unmapped' if not chosen else 'semantic')
-
-
 @_log_traced('app.transformations.workbench.generate', level=10)
-def generate(request, learned=None):
+def generate(request, learned=None, similar=(), model=None):
     from app.transformations.collection_filters import validate_filter
     source = normalize(request.source.payload, request.source.format)
     if request.direction == 'REQUEST':
@@ -255,7 +273,8 @@ def generate(request, learned=None):
     overrides = request.mappings or {}
     if set(overrides) - set(targets):
         raise ValueError('A mapping refers to a target field that no longer exists. Regenerate mappings.')
-    mapped, rows, warnings, computed = {}, [], list(loop_warnings), {}
+    mapped, rows, warnings, computed, constants = {}, [], list(loop_warnings), {}, {}
+    from app.transformations import billing_terms
     from app.transformations.business_conditions import prepare as prepare_conditions, render as render_conditions
     business_rules = prepare_conditions(getattr(request,'conditions',[]), sources, targets, request.target.format.upper())
     for target_path, rule in business_rules.items():
@@ -270,15 +289,24 @@ def generate(request, learned=None):
         chosen = overrides.get(name)
         confidence, reason = 1.0, 'Explicit mapping'
         if chosen is None:
-            learned_source = (learned or {}).get(name)
-            if learned_source:
-                # A confirmed field wins. If that source is absent from this sample, keep the
-                # target constant. Do not replace the lesson with a name guess.
-                chosen = learned_source if learned_source in sources or (isinstance(learned_source, str) and learned_source.startswith('@')) else ''
-                confidence, reason = (1.0, 'Confirmed mapping from feedback') if chosen else (0, 'Confirmed mapping source is not in this sample')
-            else:
-                pool = {n:pair for n,pair in sources.items() if owner(pair[0]) == target_owner(path) and not n.startswith('@') and not any(isinstance(p,int) and p>0 for p in pair[0])}
-                chosen, confidence, reason = choose(path, pool, value)
+            chosen = (learned or {}).get(name)
+            # Reuse from a different payload shape is a suggestion, not a confirmation.
+            confidence, reason = (.9, SIMILAR_REASON) if name in similar else (1.0, CONFIRMED_REASON)
+            if name in similar and chosen in sources and owner(sources[chosen][0]) != target_owner(path):
+                chosen = None  # The list structure differs here; match this field afresh.
+            if chosen != '' and chosen not in sources and not (isinstance(chosen,str) and chosen.startswith(('@','='))):
+                pool = {n:pair for n,pair in sources.items() if owner(pair[0]) == target_owner(path) and not n.startswith('@') and not any(isinstance(p,int) and p>0 for p in pair[0])
+                        # header is a legacy alias of headers; offering both makes every header match ambiguous.
+                        and not (request.direction == 'REQUEST' and request.headers and pair[0][0] == 'header')}
+                chosen, confidence, reason = choose(path, pool)
+                # Identical names stand; everything weaker defers to what people approved.
+                guess = model.best(path, {n: pair[0] for n, pair in pool.items()}) if model and confidence < 1 else None
+                if guess:
+                    chosen, confidence, reason = guess[0], min(round(guess[1], 2), .93), MODEL_REASON
+                elif not chosen:
+                    term = billing_terms.suggest(path, {n: pair[0] for n, pair in pool.items()})
+                    if term:
+                        chosen, confidence, reason = term, .85, billing_terms.REASON
                 scalar = [n for n,pair in pool.items() if pair[0] == source_lists.get(target_owner(path))]
                 if len(scalar) == 1:
                     chosen, confidence, reason = scalar[0], 1.0, 'Scalar collection item'
@@ -292,6 +320,10 @@ def generate(request, learned=None):
                     sources[chosen] = ((chosen,), '')
                     confidence, reason = .9, 'Suggested full-name join' if kind == 'fullname' else 'Suggested quantity × unitPrice'
                     warnings.append(f'{name}: {reason}; verify this business rule before use.')
+        if isinstance(chosen, str) and chosen.startswith('=') and chosen not in sources:
+            constants[path] = fixed_value(chosen[1:], value, request.target.format.upper(), name)
+            rows.append({'target_field':name,'source_field':chosen,'confidence':1.0,'reason':'Fixed value'})
+            continue
         if chosen and chosen.startswith('@') and chosen not in sources:
             kind, _, fields = chosen[1:].partition(':')
             parts = fields.split('|')
@@ -305,8 +337,7 @@ def generate(request, learned=None):
             mapped[path] = sources[chosen][0]
         else:
             warnings.append(f'{name}: no source mapping; sample value retained. Review before use.')
-        rows.append({'target_field': name, 'source_field': chosen or '', 'confidence': confidence, 'reason': reason,
-                     'derivation': derivation_kind(reason, chosen, value)})
+        rows.append({'target_field': name, 'source_field': chosen or '', 'confidence': confidence, 'reason': reason})
     rules = request.validations + parse_instructions(request.message, sources)
     active = []
     def source_expression(path):
@@ -319,7 +350,8 @@ def generate(request, learned=None):
         for plan in reversed(active):
             prefix = plan['prototype']
             if path[:len(prefix)] == prefix:
-                return plan['variable'] + expression(path[len(prefix):])[4:]
+                access = xml_accessor if request.source.format.upper() == 'XML' else accessor
+                return plan['variable'] + ''.join(access(part) for part in path[len(prefix):])
         return expression(path, request.source.format, request.direction)
     paths = {name:pair[0] for name,pair in sources.items()}
     for rule in request.filters:
@@ -384,6 +416,8 @@ def generate(request, learned=None):
                     fallback = None if fallback == '' else float(fallback)
                     if fallback is not None and not math.isfinite(fallback):
                         raise ValueError('Numeric fallback must be finite.')
+                    if fallback is not None and fallback.is_integer():
+                        fallback = int(fallback)
             branches = ''
             alternatives = rule.get('fallback_fields', [])
             if not isinstance(alternatives, list):
@@ -430,6 +464,7 @@ def generate(request, learned=None):
             return '[' + ','.join(render_json(v, path + (i,)) for i, v in enumerate(value)) + ']'
         if path not in mapped and path not in business_rules:
             # Constants are emitted via a literal to avoid template injection.
+            value = constants.get(path, value)
             return '${' + literal(json.dumps(value, ensure_ascii=False)) + '}'
         def constant(v):
             if v == '' or v is None:
@@ -474,7 +509,7 @@ def generate(request, learned=None):
                 token = f'{marker}_VALUE_{len(placeholders)}'
                 encode = lambda expr: '${' + expr + '?string?xml}'
                 constant = lambda value: '' if value == '' else '${' + literal(value) + '?xml}'
-                placeholders[token] = conditional(path, encode, constant, node.text or '') if path in mapped or path in business_rules else constant(node.text or '')
+                placeholders[token] = conditional(path, encode, constant, node.text or '') if path in mapped or path in business_rules else constant(constants.get(path, node.text or ''))
                 node.text = token
             if plan:
                 active.pop()
@@ -489,7 +524,7 @@ def generate(request, learned=None):
     elif request.target.format.upper() == 'ISO':
         encode = lambda expr: '${' + expr + '?string}'
         constant = lambda value: '${' + literal(value) + '}'
-        template = '\n'.join(str(key) + '=' + (conditional((key,), encode, constant, value) if (key,) in mapped or (key,) in business_rules else constant(value)) for key, value in target.items())
+        template = '\n'.join(str(key) + '=' + (conditional((key,), encode, constant, value) if (key,) in mapped or (key,) in business_rules else constant(constants.get((key,), value))) for key, value in target.items())
         warnings.append('ISO output is a field-number=value demo representation, not packed ISO 8583 wire bytes.')
     else:
         template = render_json(target)

@@ -44,7 +44,7 @@ For request transformations:
 
 ## 4. API contract
 
-Base path: `/api/v2`. Interactive contracts: `/api/v2/docs`. Postman and OpenAPI files are supplied in `handoff/api/`.
+Base path: `/transformation-agent/api/v2`. Interactive contracts: `/transformation-agent/api/v2/docs`. Postman and OpenAPI files are supplied in `handoff/api/`.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |

@@ -1,6 +1,7 @@
 """Configuration for the organisation's Java execution service."""
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 

@@ -1,7 +1,7 @@
 # Minimal transformation API
 
-Base URL: `https://YOUR-GATEWAY/api/v2`. Swagger: `/api/v2/docs`.
-Five business operations; `/api/v2/health` is public liveness only.
+Base URL: `https://YOUR-GATEWAY/transformation-agent/api/v2`. Swagger: `/transformation-agent/api/v2/docs`.
+Six business operations; `/transformation-agent/api/v2/health` is public liveness only.
 
 | Method/path | Purpose |
 | --- | --- |

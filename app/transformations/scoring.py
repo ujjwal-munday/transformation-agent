@@ -42,6 +42,8 @@ def score_case(record, mode):
             context.get('additionalProperties'), context.get('headers'), source_format=context['source']['format'], target_format=context['target']['format'], ideal_object=example['test']['output'])
         result['actual'] = rendered.get('output', '')
         if not rendered.get('success'):
+            if rendered.get('error_kind') == 'validation_stop':
+                result.update(error_kind='validation_stop', validation_message=rendered.get('validation_message', ''))
             raise ValueError(rendered.get('error') or rendered.get('message') or 'Rendering failed')
         result['stage'] = 'comparison'
         fmt = context['target']['format']

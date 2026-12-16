@@ -1,10 +1,10 @@
 # Standalone local verification — October 12
 
-The project now has its own `backend/.venv`, installed from its dependency lock.
+The project now has its own `.venv`, installed from its dependency lock.
 Dependency checks and three smoke tests passed with that interpreter.
-The API was started at http://127.0.0.1:8020/api/v2/docs.
+The API was started at http://127.0.0.1:8020/transformation-agent/api/v2/docs.
 
-From this project's backend directory:
+From this project's directory, with JAVA_RUNTIME_URL set or present in config.yaml:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.run_local

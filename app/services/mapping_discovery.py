@@ -3,8 +3,7 @@ import json
 from collections import Counter
 from lxml import etree
 from app.core.observability import traced
-from app.transformations.structure import choose
-from app.transformations.workbench import leaves, normalize, path_name, xml_root
+from app.transformations.workbench import normalize, path_name, xml_root
 
 VALIDATIONS = [
     {'type':'required','valueType':'none'},
@@ -99,34 +98,6 @@ def discover(request):
         return list(dict.fromkeys(result))
     return {'sourceFormat':request.source.format,'targetFormat':request.target.format,
             'sourcePayloadKeys':paths(source),'targetPayloadKeys':paths(target),
-            'suggestedMappings':suggest(request),
             'validations':VALIDATIONS,'validationField':'source path',
             'validationFailureActions':['stop','fallback'],
             'warnings':list(dict.fromkeys(warnings))}
-
-
-def suggest(request):
-    """Semantic target-to-source derivations for the same samples generation uses."""
-    metadata = {'headers': request.headers, 'addProps': request.additionalProperties} if request.direction == 'REQUEST' else {}
-    source = dict(normalize(request.source.payload, request.source.format))
-    for key, value in (metadata or {}).items():
-        if value and key not in source:
-            source[key] = value
-    target = normalize(request.target.payload, request.target.format)
-    sources = {}
-    for path, value in leaves(source):
-        name = path_name(path)
-        if name not in sources:
-            sources[name] = (path, value)
-    rows = []
-    seen = set()
-    for path, value in leaves(target):
-        name = path_name(path)
-        if name in seen:
-            continue
-        seen.add(name)
-        chosen, confidence, reason = choose(path, sources, value)
-        if not chosen:
-            continue
-        rows.append({'target': name, 'source': chosen, 'confidence': round(min(confidence, 1), 2), 'derivation': reason})
-    return rows
