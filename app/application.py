@@ -8,10 +8,11 @@ from app.core.runtime_settings import RuntimeSettings
 
 def create_application() -> FastAPI:
     from app.core.observability import configure_logging, RequestLoggingMiddleware
+    from app.core.config_file import apply_config_file
+    # Load the file first; every setting below, including LOG_LEVEL, may come from it.
+    apply_config_file()
     configure_logging()
     # A standalone deployment never issues or accepts local login tokens.
-    from app.core.config_file import apply_config_file
-    apply_config_file()
     # Config.yaml may set AUTH_MODE. The historical default remains gateway.
     os.environ.setdefault('AUTH_MODE', 'gateway')
     validate_environment()

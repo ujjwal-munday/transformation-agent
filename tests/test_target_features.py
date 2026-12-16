@@ -1,4 +1,8 @@
 """Behaviour specific to this repository that must survive syncing with the upstream agent."""
+import os
+import re
+import subprocess
+import sys
 import httpx
 import pytest
 from sqlalchemy import select
@@ -99,3 +103,26 @@ def test_repeated_generation_keeps_one_candidate_row(client):
     first, second = call(client, 'generate', body), call(client, 'generate', body)
     assert first['learning_id'] == second['learning_id']
     assert stored(client, source='generated-candidate').count() == 1
+
+
+def run_with_config_file(tmp_path, *command):
+    """Like the UAT container: image defaults plus a mounted config.yaml, and no other settings."""
+    root = local_model.BACKEND
+    presets = dict(re.findall(r'^\s+(?:ENV )?([A-Z_]+)=(\S+)', (root / 'Dockerfile').read_text(encoding='utf-8'), re.M))
+    values = {'AUTH_MODE': 'ingress', 'INGRESS_CHANNEL_NAME': 'TEST', 'INGRESS_SERVICE_ID': 'TEST', 'INGRESS_SHARED_SUBJECT': 'shared',
+              'LOG_LEVEL': 'ERROR', 'CORS_ORIGINS': 'https://ui.example.test', 'JAVA_RUNTIME_URL': 'https://uat.example.test',
+              'JAVA_RUNTIME_TLS_VERIFY': 'false', 'DATABASE_URL': 'sqlite:///' + (tmp_path / 'uat.sqlite').as_posix()}
+    path = tmp_path / 'config.yaml'
+    path.write_text(''.join(f'{key}: "{value}"\n' for key, value in values.items()), encoding='utf-8')
+    environ = {key: value for key, value in os.environ.items() if key not in values} | presets | {'CONFIG_FILE': str(path)}
+    result = subprocess.run([sys.executable, *command], cwd=root, env=environ, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr[-2000:]
+    return result.stdout.strip()
+
+
+def test_uat_runs_from_config_file_alone(tmp_path):
+    run_with_config_file(tmp_path, '-m', 'alembic', 'upgrade', 'head')
+    assert (tmp_path / 'uat.sqlite').stat().st_size
+    code = ('import os, app.main; from app.core.observability import logger; from app.core.runtime_settings import RuntimeSettings as S; '
+            's = S.from_environment(); print(os.environ["AUTH_MODE"], logger.level, s.base_url, s.tls_verify)')
+    assert run_with_config_file(tmp_path, '-c', code) == 'ingress 40 https://uat.example.test False'

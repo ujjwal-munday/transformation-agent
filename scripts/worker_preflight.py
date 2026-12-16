@@ -14,6 +14,8 @@ def configuration_errors(env):
 
 
 def main():
+    from app.core.config_file import apply_config_file
+    apply_config_file()
     errors=configuration_errors(os.environ);java='checked'
     if not errors:
         try:

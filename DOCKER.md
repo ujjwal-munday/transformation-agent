@@ -13,6 +13,36 @@ settings. Database and Java URLs must be reachable from inside the container;
 localhost refers to the container itself. No Java renderer or PostgreSQL server
 is bundled in this image.
 
+## UAT: settings from config.yaml
+
+Copy `config.yaml.example` to `config.yaml`, fill in the UAT values and keep it out of Git and the image.
+Use one `KEY: "value"` per line, without nesting or comments after a value. The API, migrations,
+scripts and training worker all read it from `/app/backend/config.yaml`, or from the path in `CONFIG_FILE`.
+
+It holds the database password and Sculpt token, so store it as a Secret:
+
+```sh
+kubectl -n biller create secret generic transformation-agent-config-file --from-file=config.yaml
+```
+
+```yaml
+# Deployment, under spec.template.spec
+containers:
+  - name: transformation-agent
+    volumeMounts:
+      - {name: config-file, mountPath: /app/backend/config.yaml, subPath: config.yaml, readOnly: true}
+volumes:
+  - name: config-file
+    secret: {secretName: transformation-agent-config-file}
+```
+
+A non-blank environment variable overrides the same key in the file. For file-only settings, remove `envFrom`
+for `transformation-agent-config`; otherwise its values, including `REPLACE_` placeholders, win.
+`APP_ENV` is always `production` in the image, which keeps the startup safety checks on.
+Restart the pods after changing the file.
+
+## Migrations and start
+
 Run database migrations once before deploying the API:
 
 ```sh

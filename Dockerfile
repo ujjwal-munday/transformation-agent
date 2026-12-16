@@ -1,11 +1,10 @@
 FROM python:3.13-slim-bookworm
 
+# AUTH_MODE and LOG_LEVEL are not preset: an image value would override config.yaml.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     APP_ENV=production \
-    AUTH_MODE=gateway \
-    LOG_LEVEL=INFO \
     OMP_NUM_THREADS=2 \
     MKL_NUM_THREADS=2
 

@@ -4,6 +4,7 @@ import os
 from sqlalchemy import engine_from_config, pool
 from alembic import context
 
+from app.core.config_file import apply_config_file
 from app.database.base import Base
 from app.knowledge.db_models import KnowledgeItemModel  # noqa: F401
 from app.models.user import UserModel
@@ -21,6 +22,7 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+apply_config_file()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL must be configured before migrations.")
